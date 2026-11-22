@@ -1,6 +1,11 @@
 import { supabase } from '../supabase.js';
 import { formatExpiresDate } from '../utils/retention.js';
 import { workshopThumbUrl } from '../config/workshopAssets.js';
+import {
+  formatLikeCount,
+  hasLikedGame,
+  toggleGameLike,
+} from '../utils/gameLikes.js';
 
 const PAGE_SIZE = 30;
 const GENRES = {
@@ -47,16 +52,22 @@ export function renderHome(container) {
     count.textContent = '';
     pagination.hidden = true;
     try {
-      let query = supabase.from('games')
-        .select('id,title,genre_id,expires_at,uploaded_at', { count: 'exact' })
-        .eq('is_published', true)
-        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-        .order('uploaded_at', { ascending: false }).order('id', { ascending: false });
       const title = form.elements.title.value.trim();
       const genre = form.elements.genre.value;
-      if (title) query = query.ilike('title', `%${title.replace(/[\\%_]/g, '\\$&')}%`);
-      if (genre) query = query.eq('genre_id', genre);
-      const { data, error, count: total } = await query.range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+      const buildQuery = (columns) => {
+        let query = supabase.from('games')
+          .select(columns, { count: 'exact' })
+          .eq('is_published', true)
+          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
+          .order('uploaded_at', { ascending: false }).order('id', { ascending: false });
+        if (title) query = query.ilike('title', `%${title.replace(/[\\%_]/g, '\\$&')}%`);
+        if (genre) query = query.eq('genre_id', genre);
+        return query.range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
+      };
+      let { data, error, count: total } = await buildQuery('id,title,genre_id,expires_at,uploaded_at,like_count');
+      if (error && /like_count/i.test(error.message || '')) {
+        ({ data, error, count: total } = await buildQuery('id,title,genre_id,expires_at,uploaded_at'));
+      }
       if (disposed || token !== request) return;
       if (error) throw error;
       if (!data?.length && page > 0) { page = 0; return load(); }
@@ -67,6 +78,7 @@ export function renderHome(container) {
         grid.querySelector('.gallery-reset')?.addEventListener('click', () => { form.reset(); page = 0; load(); });
       } else {
         grid.innerHTML = data.map(createGameCard).join('');
+        bindLikeButtons(grid);
       }
       const pages = Math.ceil((total || 0) / PAGE_SIZE);
       pagination.hidden = pages <= 1;
@@ -96,6 +108,8 @@ export function renderHome(container) {
 function createGameCard(game) {
   const genre = GENRES[game.genre_id];
   const title = escapeHtml(game.title || 'タイトルのない作品');
+  const liked = hasLikedGame(game.id);
+  const likes = formatLikeCount(game.like_count);
   return `<article class="gallery-card">
     <div class="gallery-card-art gallery-card-art--${genre ? game.genre_id : 'other'}" aria-hidden="true">
       ${genre ? `<img src="${workshopThumbUrl(game.genre_id, genre.file)}" alt="" loading="lazy" decoding="async" width="128" height="128">` : '<span class="gallery-art-generic">🎮</span>'}
@@ -103,7 +117,40 @@ function createGameCard(game) {
     </div>
     <div class="gallery-card-body"><span class="gallery-genre-label">${genre?.label || 'オリジナルゲーム'}</span><h3>${title}</h3>
       <p class="gallery-card-expiry">${game.expires_at ? `${escapeHtml(formatExpiresDate(game.expires_at))}まで公開` : '公開中'}</p>
-      <a class="gallery-play-link" href="#/play/${encodeURIComponent(game.id)}" aria-label="${title}であそぶ"><span aria-hidden="true">▶</span> あそぶ</a>
+      <div class="gallery-card-actions">
+        <button type="button" class="gallery-like-btn${liked ? ' is-liked' : ''}" data-like-id="${escapeHtml(game.id)}" aria-pressed="${liked ? 'true' : 'false'}">
+          <span class="gallery-like-icon" aria-hidden="true">${liked ? '♥' : '♡'}</span>
+          <span class="gallery-like-label">${liked ? 'いいね済' : 'いいね！'}</span>
+          <span class="gallery-like-count" data-like-count>${likes}</span>
+        </button>
+        <a class="gallery-play-link" href="#/play/${encodeURIComponent(game.id)}" aria-label="${title}であそぶ"><span aria-hidden="true">▶</span> あそぶ</a>
+      </div>
     </div>
   </article>`;
+}
+
+function bindLikeButtons(root) {
+  root.querySelectorAll('[data-like-id]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const gameId = button.dataset.likeId;
+      if (!gameId || button.disabled) return;
+      button.disabled = true;
+      try {
+        const { likeCount, liked } = await toggleGameLike(gameId);
+        button.classList.toggle('is-liked', liked);
+        button.setAttribute('aria-pressed', liked ? 'true' : 'false');
+        button.querySelector('.gallery-like-icon').textContent = liked ? '♥' : '♡';
+        button.querySelector('.gallery-like-label').textContent = liked ? 'いいね済' : 'いいね！';
+        button.querySelector('[data-like-count]').textContent = formatLikeCount(likeCount);
+      } catch (error) {
+        console.error('Like failed:', error);
+        const msg = /Could not find|PGRST|404|toggle_game_like/i.test(String(error.message || error))
+          ? 'いいね機能の準備中です。スタッフに声をかけてね。'
+          : 'いいねできませんでした。もう一度試してね。';
+        button.setAttribute('title', msg);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
 }

@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS games (
   is_published BOOLEAN DEFAULT true,
   sort_order INT DEFAULT 0,
   uploaded_at TIMESTAMPTZ DEFAULT now(),
-  expires_at TIMESTAMPTZ
+  expires_at TIMESTAMPTZ,
+  like_count INT NOT NULL DEFAULT 0
 );
 
 ALTER TABLE locations ENABLE ROW LEVEL SECURITY;
