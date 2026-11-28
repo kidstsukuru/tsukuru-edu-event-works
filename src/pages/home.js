@@ -8,12 +8,21 @@ import {
 } from '../utils/gameLikes.js';
 
 const PAGE_SIZE = 30;
+const GENRE_ORDER = ['athletic', 'shooting', 'puzzle'];
 const GENRES = {
   athletic: { label: 'アスレチック', file: 'player_robot.png' },
   shooting: { label: 'シューティング', file: 'ship_blue.png' },
   puzzle: { label: 'パズル', file: 'block_green.png' },
 };
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+
+function sortLabel(sort) {
+  return sort === 'genre' ? 'ジャンルごと' : '新しい順';
+}
+
+function genreLabel(genre) {
+  return genre ? (GENRES[genre]?.label || genre) : 'すべてのジャンル';
+}
 
 /** Public works are the entrance; creating a work belongs to the workshop. */
 export function renderHome(container) {
@@ -29,9 +38,21 @@ export function renderHome(container) {
       </header>
       <p class="gallery-policy">体験の作品は公開から2か月間。公開中に作品をダウンロードして、おうちに持ち帰れます。</p>
       <form class="gallery-filters" role="search" aria-label="作品を探す">
-        <label class="gallery-search">作品名でさがす<input type="search" name="title" placeholder="作品名を入力" maxlength="100" autocomplete="off"></label>
-        <label class="gallery-genre">ジャンル<select name="genre"><option value="">すべてのジャンル</option><option value="athletic">アスレチック</option><option value="shooting">シューティング</option><option value="puzzle">パズル</option></select></label>
-        <button class="gallery-search-button" type="submit">さがす</button>
+        <div class="gallery-genre-chips" role="group" aria-label="ジャンルでさがす">
+          <button type="button" class="gallery-chip is-active" data-genre="" aria-pressed="true">すべて</button>
+          ${GENRE_ORDER.map((id) => `<button type="button" class="gallery-chip" data-genre="${id}" aria-pressed="false">${GENRES[id].label}</button>`).join('')}
+        </div>
+        <div class="gallery-filter-row">
+          <label class="gallery-search">作品名でさがす<input type="search" name="title" placeholder="作品名を入力" maxlength="100" autocomplete="off"></label>
+          <label class="gallery-sort">並び順
+            <select name="sort">
+              <option value="newest">新しい順</option>
+              <option value="genre">ジャンルごと</option>
+            </select>
+          </label>
+          <input type="hidden" name="genre" value="">
+          <button class="gallery-search-button" type="submit">さがす</button>
+        </div>
       </form>
       <div class="gallery-results-head"><h2>公開中の作品</h2><p id="gallery-count" role="status" aria-live="polite"></p></div>
       <div class="gallery-grid" id="gallery-grid" aria-busy="true"></div>
@@ -39,11 +60,21 @@ export function renderHome(container) {
     </section>`;
 
   const form = container.querySelector('form');
+  const chips = container.querySelectorAll('.gallery-chip');
   const grid = container.querySelector('#gallery-grid');
   const count = container.querySelector('#gallery-count');
   const pagination = container.querySelector('.gallery-pagination');
   const previous = container.querySelector('[data-page="previous"]');
   const next = container.querySelector('[data-page="next"]');
+
+  const syncChips = () => {
+    const selected = form.elements.genre.value;
+    chips.forEach((chip) => {
+      const active = (chip.dataset.genre || '') === selected;
+      chip.classList.toggle('is-active', active);
+      chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  };
 
   async function load() {
     const token = ++request;
@@ -54,12 +85,17 @@ export function renderHome(container) {
     try {
       const title = form.elements.title.value.trim();
       const genre = form.elements.genre.value;
+      const sort = form.elements.sort.value === 'genre' ? 'genre' : 'newest';
       const buildQuery = (columns) => {
         let query = supabase.from('games')
           .select(columns, { count: 'exact' })
           .eq('is_published', true)
-          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
-          .order('uploaded_at', { ascending: false }).order('id', { ascending: false });
+          .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`);
+        if (sort === 'genre') {
+          query = query.order('genre_id', { ascending: true }).order('uploaded_at', { ascending: false }).order('id', { ascending: false });
+        } else {
+          query = query.order('uploaded_at', { ascending: false }).order('id', { ascending: false });
+        }
         if (title) query = query.ilike('title', `%${title.replace(/[\\%_]/g, '\\$&')}%`);
         if (genre) query = query.eq('genre_id', genre);
         return query.range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
@@ -71,11 +107,17 @@ export function renderHome(container) {
       if (disposed || token !== request) return;
       if (error) throw error;
       if (!data?.length && page > 0) { page = 0; return load(); }
-      count.textContent = `${total || 0}作品 · 新しい順`;
+      count.textContent = `${total || 0}作品 · ${genreLabel(genre)} · ${sortLabel(sort)}`;
       if (!data?.length) {
         const filtered = title || genre;
         grid.innerHTML = `<div class="gallery-empty"><span aria-hidden="true">🎮</span><h3>${filtered ? '作品が見つかりませんでした' : '公開中の作品はまだありません'}</h3><p>${filtered ? '作品名やジャンルを変えて、もう一度さがしてみてね。' : '体験ワークショップで完成した作品が、ここに並びます。'}</p>${filtered ? '<button type="button" class="gallery-reset">絞り込みをリセット</button>' : ''}</div>`;
-        grid.querySelector('.gallery-reset')?.addEventListener('click', () => { form.reset(); page = 0; load(); });
+        grid.querySelector('.gallery-reset')?.addEventListener('click', () => {
+          form.reset();
+          form.elements.genre.value = '';
+          syncChips();
+          page = 0;
+          load();
+        });
       } else {
         grid.innerHTML = data.map(createGameCard).join('');
         bindLikeButtons(grid);
@@ -97,8 +139,15 @@ export function renderHome(container) {
   }
   const search = () => { clearTimeout(searchTimer); page = 0; load(); };
   form.addEventListener('submit', event => { event.preventDefault(); search(); });
-  form.elements.genre.addEventListener('change', search);
+  form.elements.sort.addEventListener('change', search);
   form.elements.title.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(search, 350); });
+  chips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      form.elements.genre.value = chip.dataset.genre || '';
+      syncChips();
+      search();
+    });
+  });
   previous.addEventListener('click', () => { page--; load(); grid.scrollIntoView({ block: 'start' }); });
   next.addEventListener('click', () => { page++; load(); grid.scrollIntoView({ block: 'start' }); });
   load();

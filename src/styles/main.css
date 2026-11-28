@@ -145,7 +145,7 @@ body::before {
   z-index: 1;
   min-height: 100vh;
   padding: var(--space-xl);
-  max-width: 1400px;
+  max-width: 1600px;
   margin: 0 auto;
   opacity: 1;
   transition: opacity var(--transition-normal);
