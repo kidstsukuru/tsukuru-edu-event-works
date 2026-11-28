@@ -668,7 +668,7 @@ export function getWorkshopStepCards(genreId) {
       kind: 'upload',
       badge: '発表',
       shortTitle: 'ゲームをアップロード',
-      title: '完成したフォルダをアップしてみんなで遊ぼう',
+      title: '完成したフォルダやZIPをアップしてみんなで遊ぼう',
     },
   ];
 }

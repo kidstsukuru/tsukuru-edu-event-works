@@ -22,6 +22,8 @@ import {
   buildPlayUrl,
   buildQrImageUrl,
   getFolderNameFromFiles,
+  isZipFile,
+  normalizeUploadFiles,
   uploadWorkshopGameFolder,
 } from '../utils/gameUpload.js';
 import { retentionNoticeShort } from '../utils/retention.js';
@@ -365,7 +367,7 @@ function uploadModalHtml(genre) {
         <button type="button" class="ws-modal-close" data-close="1" aria-label="閉じる">×</button>
         <p class="ws-modal-badge">発表</p>
         <h2 class="ws-modal-title">🚀 完成ゲームをアップロード</h2>
-        <p class="ws-modal-lead">Antigravity で作ったフォルダを選ぶと、ギャラリーに公開されてQRで遊べるよ！</p>
+        <p class="ws-modal-lead">Antigravity で作ったフォルダ、またはZIPを選ぶと、ギャラリーに公開されてQRで遊べるよ！</p>
 
         <div id="ws-upload-form">
           <label class="ws-name-label" for="ws-game-title">作品のなまえ</label>
@@ -373,12 +375,18 @@ function uploadModalHtml(genre) {
             value="${escapeAttr(defaultTitle)}" placeholder="例：たろうのシューティング" />
 
           <div class="ws-upload-drop" id="ws-upload-drop">
-            <p class="ws-upload-drop-title">📁 完成フォルダをここにドロップ</p>
-            <p class="ws-upload-drop-sub">または下のボタンからフォルダを選んでね</p>
-            <label class="ws-dl-btn ws-upload-pick">
-              フォルダを選ぶ
-              <input type="file" id="ws-upload-folder" webkitdirectory directory multiple hidden />
-            </label>
+            <p class="ws-upload-drop-title">📁 完成フォルダ / ZIP をここにドロップ</p>
+            <p class="ws-upload-drop-sub">または下のボタンから選んでね（解凍しなくてもZIPのままでOK）</p>
+            <div class="ws-upload-picks">
+              <label class="ws-dl-btn ws-upload-pick">
+                フォルダを選ぶ
+                <input type="file" id="ws-upload-folder" webkitdirectory directory multiple hidden />
+              </label>
+              <label class="ws-dl-btn ws-upload-pick">
+                ZIPを選ぶ
+                <input type="file" id="ws-upload-zip" accept=".zip,application/zip,application/x-zip-compressed" hidden />
+              </label>
+            </div>
             <p class="ws-upload-picked" id="ws-upload-picked" hidden></p>
           </div>
 
@@ -389,8 +397,8 @@ function uploadModalHtml(genre) {
           <p class="ws-dl-status" id="ws-upload-status" hidden></p>
 
           <ol class="ws-dl-steps">
-            <li>Antigravity で作った<strong>フォルダ全体</strong>を選ぶ</li>
-            <li>中に <strong>index.html</strong> があることを確認（フォルダの奥にあってもOK）</li>
+            <li>Antigravity で作った<strong>フォルダ全体</strong>、またはその<strong>ZIP</strong>を選ぶ</li>
+            <li>中に <strong>index.html</strong> があることを確認（フォルダの奥・ZIPの中でもOK）</li>
             <li>アップロードすると<strong>すぐ公開</strong>されるよ</li>
           </ol>
 
@@ -429,6 +437,7 @@ function bindUploadModal(root, genre, onDone, onClose) {
   });
 
   const folderInput = root.querySelector('#ws-upload-folder');
+  const zipInput = root.querySelector('#ws-upload-zip');
   const drop = root.querySelector('#ws-upload-drop');
   const pickedEl = root.querySelector('#ws-upload-picked');
   const submitBtn = root.querySelector('#ws-upload-submit');
@@ -439,19 +448,52 @@ function bindUploadModal(root, genre, onDone, onClose) {
   const statusEl = root.querySelector('#ws-upload-status');
   let selectedFiles = [];
 
-  const setFiles = (files) => {
+  const showPickError = (message) => {
+    statusEl.hidden = false;
+    statusEl.classList.add('ws-dl-status--warn');
+    statusEl.style.whiteSpace = 'pre-wrap';
+    statusEl.textContent = message;
+  };
+
+  const setFiles = (files, sourceLabel = '') => {
     selectedFiles = [...files];
-    const folder = getFolderNameFromFiles(selectedFiles) || `${selectedFiles.length} files`;
+    const folder = getFolderNameFromFiles(selectedFiles)
+      || sourceLabel
+      || `${selectedFiles.length} files`;
     pickedEl.hidden = false;
     pickedEl.textContent = `選択中：${folder}（${selectedFiles.length}ファイル）`;
     submitBtn.disabled = selectedFiles.length === 0;
+    statusEl.hidden = true;
+    statusEl.classList.remove('ws-dl-status--warn');
     if (!titleInput.value.trim()) {
-      titleInput.value = folder;
+      titleInput.value = folder.replace(/\.zip$/i, '');
+    }
+  };
+
+  const acceptSelection = async (fileList, sourceLabel = '') => {
+    try {
+      const files = await normalizeUploadFiles(fileList);
+      if (!files.length) {
+        showPickError('アップロードできるファイルが見つかりませんでした。');
+        return;
+      }
+      setFiles(files, sourceLabel);
+    } catch (err) {
+      console.error('[workshop] pick files', err);
+      showPickError(err.message || 'ファイルを読み込めませんでした');
     }
   };
 
   folderInput.addEventListener('change', () => {
-    if (folderInput.files?.length) setFiles(folderInput.files);
+    if (!folderInput.files?.length) return;
+    zipInput.value = '';
+    acceptSelection(folderInput.files);
+  });
+  zipInput.addEventListener('change', () => {
+    if (!zipInput.files?.length) return;
+    folderInput.value = '';
+    const zip = zipInput.files[0];
+    acceptSelection(zipInput.files, zip?.name || 'ZIP');
   });
 
   drop.addEventListener('dragover', (e) => {
@@ -464,8 +506,18 @@ function bindUploadModal(root, genre, onDone, onClose) {
     drop.classList.remove('is-drag');
     const items = e.dataTransfer?.items;
     if (!items?.length) return;
-    const files = await readDataTransferFolder(items);
-    if (files.length) setFiles(files);
+    try {
+      const files = await readDataTransferItems(items);
+      if (!files.length) {
+        showPickError('ドロップした内容を読み込めませんでした。フォルダかZIPをドロップしてね。');
+        return;
+      }
+      const label = files.length === 1 && isZipFile(files[0]) ? files[0].name : '';
+      await acceptSelection(files, label);
+    } catch (err) {
+      console.error('[workshop] drop', err);
+      showPickError(err.message || 'ドロップしたファイルを読み込めませんでした');
+    }
   });
 
   submitBtn.addEventListener('click', async () => {
@@ -510,8 +562,8 @@ function bindUploadModal(root, genre, onDone, onClose) {
   });
 }
 
-/** Drag&Drop のフォルダを File 配列に展開 */
-async function readDataTransferFolder(items) {
+/** Drag&Drop のフォルダ / ZIP を File 配列に展開（ZIP本体は後段で normalize） */
+async function readDataTransferItems(items) {
   const files = [];
 
   const readEntry = (entry, path = '') =>
@@ -521,18 +573,27 @@ async function readDataTransferFolder(items) {
         entry.file((file) => {
           Object.defineProperty(file, 'relativePath', {
             value: path + file.name,
+            configurable: true,
           });
           files.push(file);
           resolve();
         }, () => resolve());
       } else if (entry.isDirectory) {
         const reader = entry.createReader();
-        reader.readEntries(async (entries) => {
-          for (const child of entries) {
-            await readEntry(child, `${path}${entry.name}/`);
-          }
-          resolve();
-        }, () => resolve());
+        const readBatch = () => {
+          reader.readEntries(async (entries) => {
+            if (!entries.length) {
+              resolve();
+              return;
+            }
+            for (const child of entries) {
+              await readEntry(child, `${path}${entry.name}/`);
+            }
+            // Chrome は一度に一部しか返さないことがある
+            readBatch();
+          }, () => resolve());
+        };
+        readBatch();
       } else {
         resolve();
       }
@@ -542,6 +603,10 @@ async function readDataTransferFolder(items) {
   for (const item of items) {
     const entry = item.webkitGetAsEntry?.();
     if (entry) entries.push(entry);
+    else if (item.kind === 'file') {
+      const file = item.getAsFile?.();
+      if (file) files.push(file);
+    }
   }
   for (const entry of entries) {
     await readEntry(entry);

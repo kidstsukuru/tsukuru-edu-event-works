@@ -2,6 +2,7 @@ import { supabase } from '../supabase.js';
 import { WORKSHOP_GENRES, getGenreById } from '../config/workshopGenres.js';
 import { formatExpiresDate } from '../utils/retention.js';
 import {
+  normalizeUploadFiles,
   uploadAdminGameFolder,
   deleteGameWithFiles,
   buildPlayUrl,
@@ -248,7 +249,7 @@ function openAddModal(onDone) {
     <div class="modal" role="dialog" aria-modal="true" style="max-width:440px;">
       <h2>作品を追加</h2>
       <p style="margin-bottom:1rem; color:var(--text-sub); font-size:0.85rem;">
-        index.html が入ったゲームフォルダを選んでください。管理者追加の作品は期限なしで公開されます。
+        index.html が入ったゲームフォルダ、またはそのZIPを選んでください。管理者追加の作品は期限なしで公開されます。
       </p>
       <form id="add-game-form">
         <div class="form-group">
@@ -263,7 +264,11 @@ function openAddModal(onDone) {
         </div>
         <div class="form-group">
           <label for="add-folder">ゲームフォルダ</label>
-          <input type="file" id="add-folder" webkitdirectory directory multiple required>
+          <input type="file" id="add-folder" webkitdirectory directory multiple>
+        </div>
+        <div class="form-group">
+          <label for="add-zip">または ZIP</label>
+          <input type="file" id="add-zip" accept=".zip,application/zip,application/x-zip-compressed">
         </div>
         <div id="add-progress" class="admin-progress" hidden>
           <div class="admin-progress-bar"><span></span></div>
@@ -285,11 +290,19 @@ function openAddModal(onDone) {
   const progressBar = progressEl.querySelector('span');
   const progressText = progressEl.querySelector('.admin-progress-text');
   const folderInput = overlay.querySelector('#add-folder');
+  const zipInput = overlay.querySelector('#add-zip');
   const titleInput = overlay.querySelector('#add-title');
 
   folderInput.addEventListener('change', () => {
+    if (folderInput.files?.length) zipInput.value = '';
     if (!titleInput.value.trim()) {
       titleInput.value = getFolderNameFromFiles([...folderInput.files]) || '';
+    }
+  });
+  zipInput.addEventListener('change', () => {
+    if (zipInput.files?.length) folderInput.value = '';
+    if (!titleInput.value.trim() && zipInput.files?.[0]) {
+      titleInput.value = String(zipInput.files[0].name || '').replace(/\.zip$/i, '');
     }
   });
 
@@ -302,9 +315,13 @@ function openAddModal(onDone) {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     errorEl.classList.remove('show');
-    const files = [...folderInput.files];
-    if (!files.length) {
-      errorEl.textContent = 'フォルダを選んでください';
+    const rawFiles = folderInput.files?.length
+      ? [...folderInput.files]
+      : zipInput.files?.length
+        ? [...zipInput.files]
+        : [];
+    if (!rawFiles.length) {
+      errorEl.textContent = 'フォルダまたはZIPを選んでください';
       errorEl.classList.add('show');
       return;
     }
@@ -315,6 +332,7 @@ function openAddModal(onDone) {
     progressEl.hidden = false;
 
     try {
+      const files = await normalizeUploadFiles(rawFiles);
       await uploadAdminGameFolder({
         files,
         title: titleInput.value.trim(),

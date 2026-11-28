@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { supabase } from '../supabase.js';
 import { computeExpiresAt } from './retention.js';
 
@@ -126,8 +127,72 @@ function shouldSkipFile(relativePath) {
   if (base.startsWith('.')) return true;
   if (base.startsWith('._')) return true;
   if (base === 'Thumbs.db' || base === 'desktop.ini') return true;
+  if (base.toLowerCase().endsWith('.zip')) return true;
   if (parts.some((p) => p === '__MACOSX' || p === '.git' || p === 'node_modules')) return true;
   return false;
+}
+
+export function isZipFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  if (name.endsWith('.zip')) return true;
+  return file.type === 'application/zip'
+    || file.type === 'application/x-zip-compressed'
+    || file.type === 'multipart/x-zip';
+}
+
+/**
+ * ZIP を展開して、フォルダ選択時と同じ relativePath 付き File 配列にする
+ */
+export async function expandZipArchiveToFiles(zipFile) {
+  if (!zipFile) throw new Error('ZIPファイルを選んでください');
+
+  let zip;
+  try {
+    zip = await JSZip.loadAsync(zipFile);
+  } catch (err) {
+    console.error('[zip upload]', err);
+    throw new Error('ZIPを開けませんでした。壊れているか、別形式の可能性があります。');
+  }
+
+  const files = [];
+  const entries = Object.values(zip.files);
+  for (const entry of entries) {
+    if (entry.dir) continue;
+    const relativePath = String(entry.name || '').replace(/\\/g, '/');
+    if (shouldSkipFile(relativePath)) continue;
+
+    const baseName = relativePath.split('/').filter(Boolean).pop() || 'file';
+    const blob = await entry.async('blob');
+    const file = new File([blob], baseName, {
+      type: detectContentType(baseName),
+      lastModified: entry.date?.getTime?.() || Date.now(),
+    });
+    Object.defineProperty(file, 'relativePath', {
+      value: relativePath,
+      configurable: true,
+    });
+    files.push(file);
+  }
+
+  if (!files.length) {
+    throw new Error('ZIPの中にアップロードできるファイルがありません。index.html が入っているか確認してください。');
+  }
+  return files;
+}
+
+/**
+ * フォルダ選択 / ZIP のどちらの入力でも、アップロード用 File 配列に揃える
+ */
+export async function normalizeUploadFiles(fileList) {
+  const files = [...(fileList || [])];
+  if (!files.length) return [];
+
+  const onlyZip = files.length === 1 && isZipFile(files[0]);
+  if (onlyZip) return expandZipArchiveToFiles(files[0]);
+
+  // ドロップで ZIP と他が混ざることはほぼないが、ZIP単独以外はそのまま扱う
+  return files;
 }
 
 function dirnamePath(path) {
@@ -239,7 +304,7 @@ export async function uploadWorkshopGameFolder({
   genreId,
   onProgress = () => {},
 }) {
-  if (!files?.length) throw new Error('フォルダを選んでください');
+  if (!files?.length) throw new Error('フォルダまたはZIPを選んでください');
 
   if (!['athletic', 'shooting', 'puzzle'].includes(genreId)) {
     throw new Error('ジャンルを選び直してください');
@@ -255,12 +320,12 @@ export async function uploadWorkshopGameFolder({
   }
 
   if (!prepared.length) {
-    throw new Error('アップロードできるファイルが見つかりません。フォルダを選び直してください。');
+    throw new Error('アップロードできるファイルが見つかりません。フォルダかZIPを選び直してください。');
   }
 
   const { entries: rooted, error: rootError } = rerootAroundIndex(prepared);
   if (rootError || !rooted?.length) {
-    throw new Error(rootError || 'フォルダのどこかに index.html が必要です');
+    throw new Error(rootError || 'フォルダ（またはZIP）のどこかに index.html が必要です');
   }
 
   // 同じ安全パスがぶつかる場合は後勝ち（稀）
@@ -358,7 +423,7 @@ export async function uploadAdminGameFolder({
   genreId,
   onProgress = () => {},
 }) {
-  if (!files?.length) throw new Error('フォルダを選んでください');
+  if (!files?.length) throw new Error('フォルダまたはZIPを選んでください');
 
   if (!['athletic', 'shooting', 'puzzle'].includes(genreId)) {
     throw new Error('ジャンルを選び直してください');
@@ -374,12 +439,12 @@ export async function uploadAdminGameFolder({
   }
 
   if (!prepared.length) {
-    throw new Error('アップロードできるファイルが見つかりません。フォルダを選び直してください。');
+    throw new Error('アップロードできるファイルが見つかりません。フォルダかZIPを選び直してください。');
   }
 
   const { entries: rooted, error: rootError } = rerootAroundIndex(prepared);
   if (rootError || !rooted?.length) {
-    throw new Error(rootError || 'フォルダのどこかに index.html が必要です');
+    throw new Error(rootError || 'フォルダ（またはZIP）のどこかに index.html が必要です');
   }
 
   const bySafe = new Map();
