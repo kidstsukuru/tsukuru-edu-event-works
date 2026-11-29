@@ -61,11 +61,9 @@ export function renderPlay(container, params) {
       if (disposed) return;
       if (error) throw error;
       if (!game || isExpired(game.expires_at)) { unavailable(); return; }
-      const portrait = game.genre_id === 'puzzle' || game.genre_id === 'shooting';
-      const stageClass = portrait ? 'gallery-play-stage--portrait' : 'gallery-play-stage--landscape';
-      const playHint = portrait
-        ? 'スマホのたて画面向けのゲームです。画面のボタンをタップして遊ぼう。'
-        : 'スマホの横画面向けのゲームです。端末を横向きにして、画面のボタンをタップして遊ぼう。';
+      // イベント会場・PCの大きな画面では、ジャンルにかかわらずデスク向けの横長表示に統一する
+      const stageClass = 'gallery-play-stage--landscape';
+      const playHint = '画面のボタンをタップして遊ぼう。大きな画面では横長のまま表示されます。';
       const liked = hasLikedGame(game.id);
       panel.innerHTML = `<header class="gallery-play-header"><h1>${escape(game.title)}</h1>
           <div class="gallery-play-header-actions">

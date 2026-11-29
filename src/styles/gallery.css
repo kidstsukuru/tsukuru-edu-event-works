@@ -203,25 +203,24 @@
   background: #0b1220;
   border-radius: 0;
 }
+/* 大きな画面／全画面は常にデスク向け横長（16:9）。縦枠にしない */
 .gallery-play-stage:fullscreen .play-frame,
 .gallery-play-stage:-webkit-full-screen .play-frame,
-.gallery-play-stage.is-expanded .play-frame {
-  width: min(100vw, calc(100vh * 9 / 16));
-  width: min(100vw, calc(100dvh * 9 / 16));
-  height: min(100vh, calc(100vw * 16 / 9));
-  height: min(100dvh, calc(100vw * 16 / 9));
-  max-height: none;
-  aspect-ratio: auto;
-  border-width: 0;
-  border-radius: 0;
-}
+.gallery-play-stage.is-expanded .play-frame,
 .gallery-play-stage--landscape:fullscreen .play-frame,
 .gallery-play-stage--landscape:-webkit-full-screen .play-frame,
-.gallery-play-stage--landscape.is-expanded .play-frame {
+.gallery-play-stage--landscape.is-expanded .play-frame,
+.gallery-play-stage--portrait:fullscreen .play-frame,
+.gallery-play-stage--portrait:-webkit-full-screen .play-frame,
+.gallery-play-stage--portrait.is-expanded .play-frame {
   width: min(100vw, calc(100vh * 16 / 9));
   width: min(100vw, calc(100dvh * 16 / 9));
   height: min(100vh, calc(100vw * 9 / 16));
   height: min(100dvh, calc(100vw * 9 / 16));
+  max-height: none;
+  aspect-ratio: auto;
+  border-width: 0;
+  border-radius: 0;
 }
 .gallery-play-stage.is-expanded {
   position: fixed;
